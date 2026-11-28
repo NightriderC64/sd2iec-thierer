@@ -1,0 +1,10 @@
+# Additional config: capture unknown drive code uploaded via M-W/M-E.
+# Usage: make CONFIG=configs/config-<board>,configs/addconfig-capture
+# Every unrecognised M-E writes a <crc>-<nn>.dmp file to the root of the
+# SD card (format: 'C' <len> <command bytes> ... 'B' <buffer state>).
+# Needs a controller with enough RAM (ATmega1284P recommended).
+CONFIG_CAPTURE_LOADERS=y
+CONFIG_CAPTURE_BUFFER_SIZE=3000
+NAME_OVERRIDE=capture
+# The capture buffer needs RAM; shrink the P00 cache to make room.
+CONFIG_P00CACHE_SIZE=6000

@@ -604,7 +604,7 @@ static void dump_command(void) {
 
 /* Dump buffer state */
 static void dump_buffer_state(void) {
-  if (CONFIG_CAPTURE_BUFFER_SIZE - (loader_ptr - loader_buffer) > sizeof(buffer_t)*CONFIG_BUFFER_COUNT+2) {
+  if ((size_t)(CONFIG_CAPTURE_BUFFER_SIZE - (loader_ptr - loader_buffer)) > sizeof(buffer_t)*CONFIG_BUFFER_COUNT+2) {
     *loader_ptr++ = 'B';
     *loader_ptr++ = sizeof(buffer_t);
     *loader_ptr++ = CONFIG_BUFFER_COUNT;
