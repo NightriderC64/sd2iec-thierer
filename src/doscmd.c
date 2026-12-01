@@ -2415,6 +2415,15 @@ void parse_doscommand(void) {
   }
 #endif
 
+#ifdef CONFIG_LOADER_AR7_DEBUG
+  /* "#" + first two command bytes, M-x: R/W/E + address */
+  if (command_length > 4 && command_buffer[0] == 'M' && command_buffer[1] == '-')
+    ar7_log_add(command_buffer[2], 2, command_buffer[4], command_buffer[3]);
+  else
+    ar7_log_add('#', 2, command_buffer[0], command_length > 1 ? command_buffer[1] : 0);
+  ar7_log_flush();
+#endif
+
   /* Remove one CR at end of command */
   original_length = command_length;
   if (command_length > 0 && command_buffer[command_length-1] == 0x0d)

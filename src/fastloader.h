@@ -140,6 +140,10 @@ bool load_ar6_1581(uint8_t);
 bool save_ar6_1581(uint8_t);
 bool load_ar7_1541(uint8_t);
 bool ar7_wedge_1541(uint8_t);
+#ifdef CONFIG_LOADER_AR7_DEBUG
+void ar7_log_add(char tag, uint8_t n, uint8_t a, uint8_t b);
+void ar7_log_flush(void);
+#endif
 bool load_mmzak(uint8_t);
 bool load_n0sdos_fileread(uint8_t);
 bool load_samsjourney(uint8_t);

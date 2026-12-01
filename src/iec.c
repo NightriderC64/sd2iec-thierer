@@ -696,6 +696,9 @@ void iec_mainloop(void) {
         iec_data.secondary_address = cmd & 0x0f;
         /* 1571 handles close (0xe0-0xef) here, so we do that too. */
         if ((cmd & 0xf0) == 0xe0) {
+#ifdef CONFIG_LOADER_AR7_DEBUG
+          ar7_log_add(')', 2, cmd & 0x0f, find_buffer(cmd & 0x0f) != NULL);
+#endif
           if (cmd == 0xef) {
             /* Close all buffers if sec. 15 is closed */
             if (free_multiple_buffers(FMB_USER_CLEAN)) {
@@ -787,6 +790,9 @@ void iec_mainloop(void) {
       // 836B
       set_clock(1);
       set_data(1);
+#ifdef CONFIG_LOADER_AR7_DEBUG
+      ar7_log_flush();
+#endif
 
       //   0x255 -> A61C
       /* Handle commands and filenames */
@@ -815,7 +821,14 @@ void iec_mainloop(void) {
         } else {
           /* Filename in command buffer */
           datacrc = 0xffff;
+#ifdef CONFIG_LOADER_AR7_DEBUG
+          ar7_log_add('(', 2, iec_data.secondary_address, command_buffer[0]);
+#endif
           file_open(iec_data.secondary_address);
+#ifdef CONFIG_LOADER_AR7_DEBUG
+          ar7_log_add('=', 1, current_error, 0);
+          ar7_log_flush();
+#endif
         }
         command_length = 0;
         iec_data.iecflags &= (uint8_t)~COMMAND_RECVD;

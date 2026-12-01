@@ -165,35 +165,47 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
 /* the file is rewritten immediately, so it survives a hang + power off. */
 #include "ff.h"
 
-static buffer_t *ar7_logbuf;
-static uint8_t   ar7_logpos;
+/* The log lives in RAM from power-up on (bus commands are logged too) */
+#define AR7_LOGSIZE 320
+static uint8_t  ar7_logdata[AR7_LOGSIZE];
+static uint16_t ar7_logpos;
+static uint8_t  ar7_logdirty;
 
 static void ar7_hex(uint8_t v) {
   static const char hex[] = "0123456789ABCDEF";
-  if (ar7_logpos < 250) {
-    ar7_logbuf->data[ar7_logpos++] = hex[v >> 4];
-    ar7_logbuf->data[ar7_logpos++] = hex[v & 15];
-  }
+  ar7_logdata[ar7_logpos++] = hex[v >> 4];
+  ar7_logdata[ar7_logpos++] = hex[v & 15];
 }
 
-static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
+void ar7_log_add(char tag, uint8_t n, uint8_t a, uint8_t b) {
+  if (ar7_logpos > AR7_LOGSIZE - 6)
+    return;
+  ar7_logdata[ar7_logpos++] = tag;
+  if (n > 0) ar7_hex(a);
+  if (n > 1) ar7_hex(b);
+  ar7_logdata[ar7_logpos++] = ' ';
+  ar7_logdirty = 1;
+}
+
+void ar7_log_flush(void) {
   FIL file;
   UINT written;
 
-  if (!ar7_logbuf || ar7_logpos >= 248)
+  if (!ar7_logdirty)
     return;
-
-  ar7_logbuf->data[ar7_logpos++] = tag;
-  if (n > 0) ar7_hex(a);
-  if (n > 1) ar7_hex(b);
-  ar7_logbuf->data[ar7_logpos++] = ' ';
+  ar7_logdirty = 0;
 
   partition[0].fatfs.curr_dir = 0;
   if (f_open(&partition[0].fatfs, &file, (const UCHAR *)"AR7LOG.TXT",
              FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
-    f_write(&file, ar7_logbuf->data, ar7_logpos, &written);
+    f_write(&file, ar7_logdata, ar7_logpos, &written);
     f_close(&file);
   }
+}
+
+static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
+  ar7_log_add(tag, n, a, b);
+  ar7_log_flush();
 }
 #else
 #  define ar7_log(tag, n, a, b) do {} while (0)
@@ -421,10 +433,6 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
     dump[p] = dumpbuf[p] ? dumpbuf[p]->data : buf->data;
   }
 
-#ifdef CONFIG_LOADER_AR7_DEBUG
-  ar7_logbuf = alloc_system_buffer();
-  ar7_logpos = 0;
-#endif
 
   /* Bootstrap: busy first, as the real drive code does */
   set_data(1);
@@ -516,11 +524,6 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
     if (dumpbuf[p])
       free_buffer(dumpbuf[p]);
   ar7_log('X', 0, 0, 0);
-#ifdef CONFIG_LOADER_AR7_DEBUG
-  if (ar7_logbuf)
-    free_buffer(ar7_logbuf);
-  ar7_logbuf = NULL;
-#endif
   free_buffer(buf);
   set_data(1);
   set_clock(keep_busy ? 0 : 1);
