@@ -206,6 +206,7 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
 #endif
 #ifdef CONFIG_LOADER_AR7
   { 0x9f5f, FL_AR7_1541,         RXTX_NONE          }, // AR 7.3 bootstrap
+  { 0x82be, FL_AR7_WEDGE,        RXTX_NONE          }, // AR 7.3 scratch
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x4870, FL_AR6_1581_LOAD,    RXTX_NONE          },
@@ -368,6 +369,7 @@ static const PROGMEM struct fastloader_handler_s fl_handler_table[] = {
 #endif
 #ifdef CONFIG_LOADER_AR7
   { 0x0150, FL_AR7_1541,         load_ar7_1541,  0 },
+  { 0x0300, FL_AR7_WEDGE,        ar7_wedge_1541, 0 },
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x0500, FL_AR6_1581_LOAD,    load_ar6_1581,  0 },

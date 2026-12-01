@@ -278,11 +278,20 @@ static bool ar7_resend_sector(buffer_t *buf, uint8_t track, uint8_t sector) {
 static bool ar7_save(void) {
   buffer_t *buf;
   int16_t b;
-  uint8_t i, first;
+  uint8_t i, first, last = 0;
   bool ok;
 
+  /* the drive code uses SA 1 ($83), fall back to any open write file */
   buf = find_buffer(1);
-  ok  = (buf != NULL);
+  if (!buf || !buf->write) {
+    buf = NULL;
+    for (i = 0; i < CONFIG_BUFFER_COUNT; i++)
+      if (buffers[i].allocated && buffers[i].write && buffers[i].secondary < 15) {
+        buf = &buffers[i];
+        break;
+      }
+  }
+  ok = (buf != NULL);
 
   /* number of blocks, not checked */
   if (ar7_get_byte() < 0)
@@ -306,28 +315,60 @@ static bool ar7_save(void) {
         return true;
       if (i == 0)
         first = b;
+      else if (i == 1)
+        last = b;
       if (ok)
         buf->data[i] = b;
     } while (++i != 0);
 
-    if (ok) {
-      if (first == 0)
-        buf->position = buf->data[1];
-      else
-        buf->position = 0;
+    if (!ok)
+      continue;
 
-      /* on a write error keep receiving until the last block */
-      if (buf->refill(buf))
-        ok = false;
+    if (first != 0) {
+      /* full block: write it out, refill links and allocates the next */
+      buf->lastused = 255;
+      buf->position = 0;
+      if (buf->refill(buf)) {
+        /* the refill callback has freed the buffer on error */
+        ok  = false;
+        buf = NULL;
+      }
+    } else {
+      /* last block: byte 1 is the end position, i.e. last index + 1; */
+      /* it is written by the cleanup callback when closing the file  */
+      buf->lastused = last - 1;
+      buf->position = last;
     }
   } while (first != 0);
 
   if (buf)
     cleanup_and_free_buffer(buf);
-  else
+  else if (current_error == ERROR_OK)
     set_error(ERROR_WRITE_FILE_OPEN);
 
   return false;
+}
+
+/*
+ * The AR uses its own drive code for the scratch command of its wedge
+ * (it also frees the blocks of warp files). It is started with
+ * "M-E" $00 $03 "S:name"; for normal files it does what DOS does,
+ * so just execute the command embedded in the M-E line.
+ */
+bool ar7_wedge_1541(UNUSED_PARAMETER) {
+  uint8_t len = command_length;
+
+  while (len > 5 && (command_buffer[len - 1] == 0xa0 ||
+                     command_buffer[len - 1] == 0x0d))
+    len--;
+
+  if (len <= 6 || command_buffer[5] != 'S')
+    return false;
+
+  memmove(command_buffer, command_buffer + 5, len - 5);
+  command_length = len - 5;
+  parse_doscommand();
+  return true;
 }
 
 bool load_ar7_1541(UNUSED_PARAMETER) {
