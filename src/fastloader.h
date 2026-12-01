@@ -102,6 +102,7 @@ typedef enum {
   FL_SPARKLE_21,
   FL_SPARKLE_32,
   FL_TRANSWARP_SLEEP,
+  FL_AR7_1541,
 } fastloaderid_t;
 
 typedef struct {
@@ -136,6 +137,7 @@ bool load_wheels_s2(uint8_t);
 bool load_nippon(uint8_t);
 bool load_ar6_1581(uint8_t);
 bool save_ar6_1581(uint8_t);
+bool load_ar7_1541(uint8_t);
 bool load_mmzak(uint8_t);
 bool load_n0sdos_fileread(uint8_t);
 bool load_samsjourney(uint8_t);

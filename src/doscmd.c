@@ -204,6 +204,9 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
 #ifdef CONFIG_LOADER_NIPPON
   { 0x43c1, FL_NIPPON,           RXTX_NONE          }, // Nippon
 #endif
+#ifdef CONFIG_LOADER_AR7
+  { 0x9f5f, FL_AR7_1541,         RXTX_NONE          }, // AR 7.3 bootstrap
+#endif
 #ifdef CONFIG_LOADER_AR6
   { 0x4870, FL_AR6_1581_LOAD,    RXTX_NONE          },
   { 0x2925, FL_AR6_1581_SAVE,    RXTX_NONE          },
@@ -363,6 +366,9 @@ static const PROGMEM struct fastloader_handler_s fl_handler_table[] = {
 #ifdef CONFIG_LOADER_NIPPON
   { 0x0300, FL_NIPPON,           load_nippon,    0 },
 #endif
+#ifdef CONFIG_LOADER_AR7
+  { 0x0150, FL_AR7_1541,         load_ar7_1541,  0 },
+#endif
 #ifdef CONFIG_LOADER_AR6
   { 0x0500, FL_AR6_1581_LOAD,    load_ar6_1581,  0 },
   { 0x05f4, FL_AR6_1581_SAVE,    save_ar6_1581,  0 },
@@ -498,6 +504,11 @@ static const PROGMEM magic_value_t drive_magics[] = {
   { 0xfea0, { 0xff, 0xff }, DRIVE_1581            },
   /* used by DreamLoad, ULoad Model 3 and Krill's loader */
   { 0xe5c6, { 0x34, 0xb1 }, DRIVE_1541            },
+#ifdef CONFIG_LOADER_AR7
+  /* Let Action Replay detect a 1541 (IRQ vector $FE67, $1801 != 1571) */
+  { 0xfffe, { 0x67, 0xfe }, DRIVE_1541            },
+  { 0x1801, { 0x00, 0x00 }, DRIVE_1541            },
+#endif
   /* Disable AR6 fastloader */
   { 0xfffe, { 0x00, 0x00 }, 0xff                  },
   /* used by Krill's loader */
