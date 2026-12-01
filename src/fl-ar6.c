@@ -287,7 +287,7 @@ static bool ar7_resend_sector(buffer_t *buf, uint8_t track, uint8_t sector) {
  * The drive closes the file itself afterwards, nothing is sent back.
  * Returns true on abort.
  */
-static bool ar7_save(void) {
+static bool ar7_save(bool with_count) {
   buffer_t *buf;
   int16_t b;
   uint8_t i, first, last = 0;
@@ -306,17 +306,19 @@ static bool ar7_save(void) {
   ok = (buf != NULL);
   ar7_log('W', 2, ok, buf ? buf->secondary : 0xff);
 
-  /* number of blocks, not checked */
-  b = ar7_get_byte();
-  if (b < 0)
-    return true;
-  ar7_log('c', 1, b, 0);
+  if (with_count) {
+    /* 1541 only: number of blocks, not checked */
+    b = ar7_get_byte();
+    if (b < 0)
+      return true;
+    ar7_log('c', 1, b, 0);
 
-  /* The real drive releases CLK right after the block count only if   */
-  /* the disk is full (STY $1800, JMP $EB4B). Otherwise it copies code */
-  /* and seeks first, so keep CLK low for a while - answering at once  */
-  /* makes the AR report "FULL".                                       */
-  delay_ms(20);
+    /* The real drive releases CLK right after the block count only if   */
+    /* the disk is full (STY $1800, JMP $EB4B). Otherwise it copies code */
+    /* and seeks first, so keep CLK low for a while - answering at once  */
+    /* makes the AR report "FULL".                                       */
+    delay_ms(20);
+  }
 
   do {
     if (ok)
@@ -462,7 +464,7 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   ar7_log('P', 0, 0, 0);
 
   if (exec == AR7_EXEC_SAVE) {
-    if (!ar7_save()) {
+    if (!ar7_save(true)) {
       /* success: leave CLK low (busy) until the next ATN */
       keep_busy = true;
     }
@@ -543,6 +545,80 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
     set_data(1);
   }
   set_clock(keep_busy ? 0 : 1);
+  return true;
+}
+
+/*
+ * End of a transfer: the C64 sends LISTEN + CLOSE next and waits only
+ * 1 ms for DATA low after ATN (a real drive acks in hardware), so keep
+ * CLK and DATA low until the ATN handler takes over.
+ */
+static void ar7_hold_bus(void) {
+  set_clock(0);
+  set_data(0);
+}
+
+/*
+ * AR 7.3 in 1581 mode (used for everything but D64 images, so the
+ * AR fastload also works for files on the FAT file system).
+ * The C64 opens the file via DOS and reads the load address, then
+ * starts the loader at $0500: [count, data...] per block, where count
+ * is the number of data bytes + 1 and the first block starts with the
+ * load address again, 0 ends the file.
+ */
+bool ar7_1581_load(UNUSED_PARAMETER) {
+  buffer_t *buf;
+  uint16_t i;
+
+  buf = find_buffer(0);
+  if (!buf) {
+    for (i = 0; i < CONFIG_BUFFER_COUNT; i++)
+      if (buffers[i].allocated && !buffers[i].write &&
+          buffers[i].secondary < 15) {
+        buf = &buffers[i];
+        break;
+      }
+  }
+  if (!buf) {
+    set_error(ERROR_FILE_NOT_OPEN);
+    return true;
+  }
+
+  set_busy_led(1);
+  set_clock(0);
+  set_data(1);
+  delay_ms(1);
+
+  while (1) {
+    ar6_1581_send_byte(buf->lastused - 1);
+    for (i = 2; i <= buf->lastused; i++)
+      ar6_1581_send_byte(buf->data[i]);
+
+    if (buf->sendeoi)
+      break;
+
+    if (buf->refill(buf))
+      break;
+  }
+
+  ar6_1581_send_byte(0);
+  ar7_hold_bus();
+  return true;
+}
+
+/* 1581 turbo save ($0641): like the 1541 one, but without block count */
+bool ar7_1581_save(UNUSED_PARAMETER) {
+  set_busy_led(1);
+  set_data(1);
+  set_clock(0);
+  delay_ms(1);
+
+  if (ar7_save(false)) {
+    set_clock(1);
+    set_data(1);
+  } else {
+    ar7_hold_bus();
+  }
   return true;
 }
 #endif
