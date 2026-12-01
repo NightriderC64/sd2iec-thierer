@@ -1,7 +1,5 @@
-# Additional config: Action Replay 7 (1541) test firmware, stage 1.
+# Additional config: Action Replay 7 (1541) test firmware.
 # Usage: make CONFIG=configs/config-<board>,configs/addconfig-ar7test
-# Enables AR fastload detection for 1541 mode and saves the drive code
-# the cartridge uploads as AR7CODE.BIN in the root of the SD card.
-# The load itself does not work yet - reset the C64 afterwards.
+# Enables the AR 7.3 1541 track loader (LOAD from D64 images only).
 CONFIG_LOADER_AR7=y
 NAME_OVERRIDE=ar7test

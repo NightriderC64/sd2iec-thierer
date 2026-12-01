@@ -505,8 +505,7 @@ static const PROGMEM magic_value_t drive_magics[] = {
   /* used by DreamLoad, ULoad Model 3 and Krill's loader */
   { 0xe5c6, { 0x34, 0xb1 }, DRIVE_1541            },
 #ifdef CONFIG_LOADER_AR7
-  /* Let Action Replay detect a 1541 (IRQ vector $FE67, $1801 != 1571) */
-  { 0xfffe, { 0x67, 0xfe }, DRIVE_1541            },
+  /* Action Replay: $1801 != 1571 ($FFFE is handled in handle_memread) */
   { 0x1801, { 0x00, 0x00 }, DRIVE_1541            },
 #endif
   /* Disable AR6 fastloader */
@@ -1499,6 +1498,16 @@ static void handle_memread(void) {
         p++;
       }
     }
+
+#ifdef CONFIG_LOADER_AR7
+    /* Let the Action Replay enable its 1541 track loader, but only if */
+    /* a D64 image is mounted - it reads the directory track itself.   */
+    if (address == 0xfffe && drive_type == DRIVE_1541 &&
+        partition[current_part].fop == &d64ops) {
+      error_buffer[0] = 0x67;
+      error_buffer[1] = 0xfe;
+    }
+#endif
 
     /* This might not work for all scenarios, but for now better be strict */
     custom_magic.drives = 0;

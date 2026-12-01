@@ -125,92 +125,169 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
 }
 
 
+
 #ifdef CONFIG_LOADER_AR7
 /*
- * Action Replay 7 (1541 mode) - stage 1: receive the drive code.
+ * Action Replay 7 (1541 mode) track loader
  *
  * The AR uploads a 68 byte bootstrap to $0150 via M-W and starts it with
  * an extended M-E line: "M-E" $50 $01 pages execlo exechi sep name...
  * The bootstrap receives one page to $0300, stage 2 there receives
- * <pages> more pages to $0400+ and jumps to exec ($0331 = track loader,
- * $044F = save). All pages use the same 2-bit C64->drive protocol as the
- * AR6 1581 saver (sync on DATA rising, LOW = 1), with CLK released by the
- * drive for the duration of a page.
+ * <pages> more pages to $0400+ and jumps to exec. All pages use the
+ * 2-bit C64->drive protocol of ar7_get_byte.
  *
- * This first stage does not emulate the loader yet: it stores the
- * received code as AR7CODE.BIN (M-E line in the first 16 bytes, then the
- * pages) in the root directory of the card for analysis and leaves CLK low,
- * so the C64 waits until it is reset.
+ * exec $0331 is the track loader: the C64 reads the directory and follows
+ * the T/S chains itself and only requests whole tracks, so this only
+ * works on D64 images (detection is limited to that case in doscmd.c).
+ * Commands (C64 -> drive, 3 bytes each: cmd, track, sector):
+ *   $E0 t s   send all sectors of track t: sector count, then for each
+ *             sector: sector number, raw 256 byte stream, XOR checksum,
+ *             finally $FF
+ *   $80 t s   re-send sector t/s: $00, then 256 bytes with handshake
+ *   < $80     exit to DOS, value is the error code (hex digits = BCD)
+ * Other exec addresses (save $044F etc.) are not supported yet.
  */
+#include "d64ops.h"
 #include "doscmd.h"
 #include "errormsg.h"
-#include "ff.h"
 #include "parser.h"
 
 #ifndef CONFIG_LOADER_AR6
-#  error "CONFIG_LOADER_AR7 needs CONFIG_LOADER_AR6 (shared receive routine)"
+#  error "CONFIG_LOADER_AR7 needs CONFIG_LOADER_AR6"
 #endif
 
-#define AR7_MAX_PAGES 4
+#define AR7_MAX_PAGES  4
+#define AR7_EXEC_TRACK 0x0331
+
+static uint8_t ar7_checksum(const uint8_t *data) {
+  uint8_t sum = 0, i = 0;
+
+  do {
+    sum ^= data[i];
+  } while (++i != 0);
+
+  return sum;
+}
+
+/* send a whole track, returns true on abort */
+static bool ar7_send_track(buffer_t *buf, uint8_t track) {
+  uint8_t sectors, s;
+
+  if (track < 1 || track > 42)
+    sectors = 0;
+  else
+    sectors = d64_sectors_per_track(current_part, track);
+
+  if (ar7_send_byte(sectors))
+    return true;
+
+  for (s = 0; s < sectors; s++) {
+    read_sector(buf, current_part, track, s);
+    if (current_error != ERROR_OK) {
+      /* skip it, the C64 will ask for it again using $80 */
+      set_error(ERROR_OK);
+      continue;
+    }
+
+    if (ar7_send_byte(s) ||
+        ar7_send_sector(buf->data) ||
+        ar7_send_byte(ar7_checksum(buf->data)))
+      return true;
+  }
+
+  return ar7_send_byte(0xff);
+}
+
+/* re-send a single sector with handshake, returns true on abort */
+static bool ar7_resend_sector(buffer_t *buf, uint8_t track, uint8_t sector) {
+  uint8_t i = 0;
+
+  read_sector(buf, current_part, track, sector);
+  if (current_error != ERROR_OK)
+    memset(buf->data, 0, 256);
+
+  if (ar7_send_byte(0))
+    return true;
+
+  do {
+    if (ar7_send_byte(buf->data[i]))
+      return true;
+  } while (++i != 0);
+
+  return false;
+}
 
 bool load_ar7_1541(UNUSED_PARAMETER) {
-  buffer_t *pagebuf[AR7_MAX_PAGES];
+  buffer_t *buf;
   uint8_t pages, p, i;
+  int16_t cmd, track, sector;
+  uint16_t exec;
 
-  if (command_length < 8)
+  if (command_length < 9)
     return false;
 
   pages = command_buffer[5] + 1;
+  exec  = command_buffer[6] | (command_buffer[7] << 8);
   if (pages > AR7_MAX_PAGES)
     return false;
 
-  for (p = 0; p < pages; p++) {
-    pagebuf[p] = alloc_system_buffer();
-    if (!pagebuf[p]) {
-      while (p--)
-        free_buffer(pagebuf[p]);
-      return false;
-    }
-  }
+  buf = alloc_system_buffer();
+  if (!buf)
+    return false;
 
   /* Bootstrap: busy first, as the real drive code does */
   set_data(1);
   set_clock(0);
   delay_ms(1);
 
+  /* Receive (and ignore) the drive code */
   for (p = 0; p < pages; p++) {
-    /* Release CLK to signal ready for the page */
-    set_clock(1);
     i = 0;
     do {
-      pagebuf[p]->data[i] = ar6_1581p_get_byte();
-      i++;
-    } while (i != 0);
-    set_clock(0);
+      if (ar7_get_byte() < 0)
+        goto done;
+    } while (++i != 0);
   }
 
-  /* Save the received code */
-  FIL datafile;
-  UINT written;
-  uint8_t header[16];
-
-  memset(header, 0, sizeof(header));
-  memcpy(header, command_buffer, command_length < 16 ? command_length : 16);
-
-  partition[0].fatfs.curr_dir = 0;
-  if (f_open(&partition[0].fatfs, &datafile, (const UCHAR *)"AR7CODE.BIN",
-             FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
-    f_write(&datafile, header, sizeof(header), &written);
-    for (p = 0; p < pages; p++)
-      f_write(&datafile, pagebuf[p]->data, 256, &written);
-    f_close(&datafile);
+  if (exec != AR7_EXEC_TRACK) {
+    /* not supported yet, the C64 has to be reset */
+    set_error_ts(ERROR_UNKNOWN_DRIVECODE, exec >> 8, exec & 0xff);
+    goto done;
   }
 
-  for (p = 0; p < pages; p++)
-    free_buffer(pagebuf[p]);
+  while (1) {
+    cmd = ar7_get_byte();
+    if (cmd < 0)
+      break;
 
-  /* Keep CLK low: the C64 waits for the track loader, which isn't there yet */
-  set_error(ERROR_DRIVE_NOT_READY);
+    if (cmd < 0x80) {
+      /* exit with error code, written in hex like BCD */
+      set_error((cmd >> 4) * 10 + (cmd & 0x0f));
+      break;
+    }
+
+    track  = ar7_get_byte();
+    sector = ar7_get_byte();
+    if (track < 0 || sector < 0)
+      break;
+
+    if (cmd == 0xe0) {
+      if (ar7_send_track(buf, track))
+        break;
+    } else if (cmd == 0x80) {
+      if (ar7_resend_sector(buf, track, sector))
+        break;
+    } else {
+      /* warp/seek commands are not supported */
+      set_error_ts(ERROR_UNKNOWN_DRIVECODE, cmd, 0);
+      break;
+    }
+  }
+
+ done:
+  free_buffer(buf);
+  set_clock(1);
+  set_data(1);
   return true;
 }
 #endif

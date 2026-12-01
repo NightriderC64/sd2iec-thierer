@@ -62,6 +62,9 @@ uint8_t wheels44_send_byte_2mhz(uint8_t byte);
 
 void ar6_1581_send_byte(uint8_t byte);
 uint8_t ar6_1581p_get_byte(void);
+int16_t ar7_get_byte(void);
+uint8_t ar7_send_byte(uint8_t byte);
+uint8_t ar7_send_sector(const uint8_t *data);
 
 void n0sdos_send_byte(uint8_t byte);
 
