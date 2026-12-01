@@ -219,6 +219,16 @@ static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
 #define AR7_EXEC_FORMAT 0x0438
 #define AR7_EXEC_WTRACK 0x0469
 
+/*
+ * Reset the error channel after a sector access. set_error(ERROR_OK)
+ * recalculates the LEDs from the open buffers, and the AR code only
+ * uses system buffers, so it would switch the busy LED off.
+ */
+static void ar7_clear_error(void) {
+  set_error(ERROR_OK);
+  set_busy_led(1);
+}
+
 static uint8_t ar7_checksum(const uint8_t *data) {
   uint8_t sum = 0, i = 0;
 
@@ -246,7 +256,7 @@ static bool ar7_send_track(buffer_t *buf, uint8_t track) {
     read_sector(buf, current_part, track, s);
     if (current_error != ERROR_OK) {
       /* skip it, the C64 will ask for it again using $80 */
-      set_error(ERROR_OK);
+      ar7_clear_error();
       continue;
     }
 
@@ -490,7 +500,7 @@ static void ar7_write_tracks(buffer_t *buf) {
         } while (++i != 0);
 
         write_sector(buf, current_part, track, sector);
-        set_error(ERROR_OK);
+        ar7_clear_error();
       }
       ar7_log('t', 1, track, 0);
 
@@ -510,7 +520,7 @@ static void ar7_write_tracks(buffer_t *buf) {
       buf->data[1] = 0xff;
       for (n = 0; n < sectors; n++)
         write_sector(buf, current_part, track, n);
-      set_error(ERROR_OK);
+      ar7_clear_error();
     }
 
     track++;
