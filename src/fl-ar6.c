@@ -324,6 +324,8 @@ static bool ar7_save(void) {
         buf->data[i] = b;
     } while (++i != 0);
 
+    /* busy while the block is stored, as the real drive code does */
+    set_clock(0);
     ar7_log('p', 2, first, last);
 
     if (!ok)
@@ -352,7 +354,10 @@ static bool ar7_save(void) {
     set_error(ERROR_WRITE_FILE_OPEN);
   ar7_log('Z', 1, current_error, 0);
 
-  return false;
+  /* The real drive closes the file and returns to DOS with CLK still */
+  /* low - it is released only by the ATN of the following CLOSE.     */
+  /* A released CLK after the last page means "error" to the AR.      */
+  return current_error != ERROR_OK;
 }
 
 /*
@@ -390,6 +395,7 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   uint8_t pages, p, i;
   int16_t cmd, track, sector;
   uint16_t exec;
+  bool keep_busy = false;
 
   if (command_length < 9)
     return false;
@@ -442,7 +448,10 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   ar7_log('P', 0, 0, 0);
 
   if (exec == AR7_EXEC_SAVE) {
-    ar7_save();
+    if (!ar7_save()) {
+      /* success: leave CLK low (busy) until the next ATN */
+      keep_busy = true;
+    }
     goto done;
   }
 
@@ -513,8 +522,8 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   ar7_logbuf = NULL;
 #endif
   free_buffer(buf);
-  set_clock(1);
   set_data(1);
+  set_clock(keep_busy ? 0 : 1);
   return true;
 }
 #endif
