@@ -148,6 +148,7 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
  * Other exec addresses (save $044F etc.) are not supported yet.
  */
 #include "d64ops.h"
+#include "led.h"
 #include "doscmd.h"
 #include "errormsg.h"
 #include "parser.h"
@@ -157,6 +158,45 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
 #endif
 
 #define AR7_MAX_PAGES  4
+
+#ifdef CONFIG_LOADER_AR7_DEBUG
+/* Debug log: every event is appended to AR7LOG.TXT in the card root and */
+/* the file is rewritten immediately, so it survives a hang + power off. */
+#include "ff.h"
+
+static buffer_t *ar7_logbuf;
+static uint8_t   ar7_logpos;
+
+static void ar7_hex(uint8_t v) {
+  static const char hex[] = "0123456789ABCDEF";
+  if (ar7_logpos < 250) {
+    ar7_logbuf->data[ar7_logpos++] = hex[v >> 4];
+    ar7_logbuf->data[ar7_logpos++] = hex[v & 15];
+  }
+}
+
+static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
+  FIL file;
+  UINT written;
+
+  if (!ar7_logbuf || ar7_logpos >= 248)
+    return;
+
+  ar7_logbuf->data[ar7_logpos++] = tag;
+  if (n > 0) ar7_hex(a);
+  if (n > 1) ar7_hex(b);
+  ar7_logbuf->data[ar7_logpos++] = ' ';
+
+  partition[0].fatfs.curr_dir = 0;
+  if (f_open(&partition[0].fatfs, &file, (const UCHAR *)"AR7LOG.TXT",
+             FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+    f_write(&file, ar7_logbuf->data, ar7_logpos, &written);
+    f_close(&file);
+  }
+}
+#else
+#  define ar7_log(tag, n, a, b) do {} while (0)
+#endif
 #define AR7_EXEC_TRACK 0x0331
 
 static uint8_t ar7_checksum(const uint8_t *data) {
@@ -178,6 +218,7 @@ static bool ar7_send_track(buffer_t *buf, uint8_t track) {
   else
     sectors = d64_sectors_per_track(current_part, track);
 
+  ar7_log('N', 1, sectors, 0);
   if (ar7_send_byte(sectors))
     return true;
 
@@ -189,12 +230,17 @@ static bool ar7_send_track(buffer_t *buf, uint8_t track) {
       continue;
     }
 
-    if (ar7_send_byte(s) ||
-        ar7_send_sector(buf->data) ||
-        ar7_send_byte(ar7_checksum(buf->data)))
+    if (ar7_send_byte(s))
+      return true;
+    ar7_log('s', 1, s, 0);
+    if (ar7_send_sector(buf->data))
+      return true;
+    ar7_log('d', 0, 0, 0);
+    if (ar7_send_byte(ar7_checksum(buf->data)))
       return true;
   }
 
+  ar7_log('E', 0, 0, 0);
   return ar7_send_byte(0xff);
 }
 
@@ -235,10 +281,17 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   if (!buf)
     return false;
 
+#ifdef CONFIG_LOADER_AR7_DEBUG
+  ar7_logbuf = alloc_system_buffer();
+  ar7_logpos = 0;
+#endif
+
   /* Bootstrap: busy first, as the real drive code does */
   set_data(1);
   set_clock(0);
   delay_ms(1);
+  set_busy_led(1);
+  ar7_log('M', 2, command_buffer[5], command_buffer[7]);
 
   /* Receive (and ignore) the drive code */
   for (p = 0; p < pages; p++) {
@@ -249,6 +302,8 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
     } while (++i != 0);
   }
 
+  ar7_log('P', 0, 0, 0);
+
   if (exec != AR7_EXEC_TRACK) {
     /* not supported yet, the C64 has to be reset */
     set_error_ts(ERROR_UNKNOWN_DRIVECODE, exec >> 8, exec & 0xff);
@@ -257,8 +312,11 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
 
   while (1) {
     cmd = ar7_get_byte();
-    if (cmd < 0)
+    if (cmd < 0) {
+      ar7_log('A', 0, 0, 0);
       break;
+    }
+    ar7_log('C', 1, cmd, 0);
 
     if (cmd < 0x80) {
       /* exit with error code, written in hex like BCD */
@@ -270,6 +328,7 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
     sector = ar7_get_byte();
     if (track < 0 || sector < 0)
       break;
+    ar7_log('T', 2, track, sector);
 
     if (cmd == 0xe0) {
       if (ar7_send_track(buf, track))
@@ -285,6 +344,12 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
  done:
+  ar7_log('X', 0, 0, 0);
+#ifdef CONFIG_LOADER_AR7_DEBUG
+  if (ar7_logbuf)
+    free_buffer(ar7_logbuf);
+  ar7_logbuf = NULL;
+#endif
   free_buffer(buf);
   set_clock(1);
   set_data(1);
