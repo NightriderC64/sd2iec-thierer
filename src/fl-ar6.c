@@ -525,7 +525,16 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
       free_buffer(dumpbuf[p]);
   ar7_log('X', 0, 0, 0);
   free_buffer(buf);
-  set_data(1);
+
+  /* The C64 may already have started the next bus command (the CLOSE  */
+  /* after a save) while the file was being written. The ATN interrupt */
+  /* has pulled DATA low then, as the 1541 hardware would do - keep it */
+  /* low, releasing it now makes the C64 send to a deaf drive and fail */
+  /* with a timeout (?FILE NOT OPEN).                                   */
+  if (IEC_ATN)
+    set_data(1);
+  else
+    set_data(0);
   set_clock(keep_busy ? 0 : 1);
   return true;
 }
