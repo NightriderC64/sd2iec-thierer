@@ -152,6 +152,7 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
 #include "doscmd.h"
 #include "errormsg.h"
 #include "parser.h"
+#include "ff.h"
 
 #ifndef CONFIG_LOADER_AR6
 #  error "CONFIG_LOADER_AR7 needs CONFIG_LOADER_AR6"
@@ -281,6 +282,15 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   if (!buf)
     return false;
 
+  /* stage 2+ pages for the dump of unsupported entry points; the first */
+  /* page (stage 2) is the same for all entry points and not stored     */
+  uint8_t *dump[3];
+  buffer_t *dumpbuf[3] = { NULL, NULL, NULL };
+  for (p = 0; p < 3; p++) {
+    dumpbuf[p] = alloc_system_buffer();
+    dump[p] = dumpbuf[p] ? dumpbuf[p]->data : buf->data;
+  }
+
 #ifdef CONFIG_LOADER_AR7_DEBUG
   ar7_logbuf = alloc_system_buffer();
   ar7_logpos = 0;
@@ -293,19 +303,39 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   set_busy_led(1);
   ar7_log('M', 2, command_buffer[5], command_buffer[7]);
 
-  /* Receive (and ignore) the drive code */
+  /* Receive the drive code (kept only for unsupported entry points) */
   for (p = 0; p < pages; p++) {
     i = 0;
     do {
-      if (ar7_get_byte() < 0)
+      int16_t b = ar7_get_byte();
+      if (b < 0)
         goto done;
+      if (p > 0 && p < 4)
+        dump[p - 1][i] = b;
     } while (++i != 0);
   }
 
   ar7_log('P', 0, 0, 0);
 
   if (exec != AR7_EXEC_TRACK) {
-    /* not supported yet, the C64 has to be reset */
+    /* not supported yet: save the stage 3 code for analysis as     */
+    /* AR7Exxxx.BIN (xxxx = exec address), the C64 has to be reset   */
+    FIL file;
+    UINT written;
+    uint8_t name[] = "AR7E0000.BIN";
+    static const char hex[] = "0123456789ABCDEF";
+
+    name[4] = hex[exec >> 12];
+    name[5] = hex[(exec >> 8) & 15];
+    name[6] = hex[(exec >> 4) & 15];
+    name[7] = hex[exec & 15];
+    partition[0].fatfs.curr_dir = 0;
+    if (f_open(&partition[0].fatfs, &file, name, FA_WRITE | FA_CREATE_ALWAYS) == FR_OK) {
+      f_write(&file, command_buffer, 16, &written);
+      for (p = 1; p < pages && p < 4; p++)
+        f_write(&file, dump[p - 1], 256, &written);
+      f_close(&file);
+    }
     set_error_ts(ERROR_UNKNOWN_DRIVECODE, exec >> 8, exec & 0xff);
     goto done;
   }
@@ -344,6 +374,9 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
  done:
+  for (p = 0; p < 3; p++)
+    if (dumpbuf[p])
+      free_buffer(dumpbuf[p]);
   ar7_log('X', 0, 0, 0);
 #ifdef CONFIG_LOADER_AR7_DEBUG
   if (ar7_logbuf)
