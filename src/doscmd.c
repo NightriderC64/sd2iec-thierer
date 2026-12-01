@@ -209,6 +209,11 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
   { 0x82be, FL_AR7_WEDGE,        RXTX_NONE          }, // AR 7.3 scratch
   { 0xfb5b, FL_AR7_1581_LOAD,    RXTX_NONE          }, // AR 7.3 1581 loader
   { 0x6fdc, FL_AR7_1581_SAVE,    RXTX_NONE          }, // AR 7.3 1581 saver
+  /* AR 6.0 PAL: same protocol, M-W blocks of 35 instead of 34 bytes */
+  { 0x2b62, FL_AR7_1541,         RXTX_NONE          }, // AR 6.0 PAL bootstrap
+  { 0x3c49, FL_AR7_WEDGE,        RXTX_NONE          }, // AR 6.0 PAL scratch
+  { 0xa34e, FL_AR7_1581_LOAD,    RXTX_NONE          }, // AR 6.0 PAL 1581 loader
+  { 0x7082, FL_AR7_1581_SAVE,    RXTX_NONE          }, // AR 6.0 PAL 1581 saver
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x4870, FL_AR6_1581_LOAD,    RXTX_NONE          },
@@ -373,7 +378,8 @@ static const PROGMEM struct fastloader_handler_s fl_handler_table[] = {
   { 0x0150, FL_AR7_1541,         load_ar7_1541,  0 },
   { 0x0300, FL_AR7_WEDGE,        ar7_wedge_1541, 0 },
   { 0x0500, FL_AR7_1581_LOAD,    ar7_1581_load,  0 },
-  { 0x0641, FL_AR7_1581_SAVE,    ar7_1581_save,  0 },
+  { 0x0641, FL_AR7_1581_SAVE,    ar7_1581_save,  0 }, // AR 7.3
+  { 0x05f4, FL_AR7_1581_SAVE,    ar7_1581_save,  0 }, // AR 6.0 PAL
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x0500, FL_AR6_1581_LOAD,    load_ar6_1581,  0 },
