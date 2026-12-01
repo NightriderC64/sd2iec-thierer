@@ -1825,11 +1825,28 @@ ar7_abort16:
         ;; are changed at 10/18/26/34 and CLK goes low at 45.
         ;; Returns 0, or 1 if ATN went low while waiting.
         ;;
+        ;; Wait (max. ~130us) until the C64 pulls DATA low, i.e. until it
+        ;; has finished its own transfer. Without this the drive can answer
+        ;; while the C64 is still sending (DATA high = bit value), which the
+        ;; real drive never does because it needs much longer to get there.
+        .macro  ar7_wait_data_low
+        ldi     r21, 150
+2:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort8
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    3f
+        dec     r21
+        brne    2b
+3:
+        .endm
+
         .global ar7_send_byte
 ar7_send_byte:
         cli
         com     r24
         mov     r0, r24
+
+        ar7_wait_data_low
 
         ;; release clock and data
         cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
@@ -1889,6 +1906,8 @@ ar7_send_sector:
         movw    r30, r24
         ldi     r20, 64
         cli
+
+        ar7_wait_data_low
 
         ;; wait until data is high
 1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN

@@ -3,4 +3,4 @@
 # Enables the AR 7.3 1541 track loader (LOAD from D64 images only).
 CONFIG_LOADER_AR7=y
 NAME_OVERRIDE=ar7test
-CONFIG_LOADER_AR7_DEBUG=y
+#CONFIG_LOADER_AR7_DEBUG=y
