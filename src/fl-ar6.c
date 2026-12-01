@@ -288,6 +288,12 @@ static bool ar7_save(void) {
   if (ar7_get_byte() < 0)
     return true;
 
+  /* The real drive releases CLK right after the block count only if   */
+  /* the disk is full (STY $1800, JMP $EB4B). Otherwise it copies code */
+  /* and seeks first, so keep CLK low for a while - answering at once  */
+  /* makes the AR report "FULL".                                       */
+  delay_ms(20);
+
   do {
     if (ok)
       mark_buffer_dirty(buf);
