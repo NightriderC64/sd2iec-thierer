@@ -199,6 +199,7 @@ static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
 #  define ar7_log(tag, n, a, b) do {} while (0)
 #endif
 #define AR7_EXEC_TRACK 0x0331
+#define AR7_EXEC_SAVE  0x044f
 
 static uint8_t ar7_checksum(const uint8_t *data) {
   uint8_t sum = 0, i = 0;
@@ -264,6 +265,65 @@ static bool ar7_resend_sector(buffer_t *buf, uint8_t track, uint8_t sector) {
   return false;
 }
 
+/*
+ * Turbo save (exec $044F). The C64 has opened the file for writing via
+ * DOS before. It sends the number of blocks (1 byte, the drive checks the
+ * free space), then one 256 byte page per block, all with ar7_get_byte.
+ * Byte 0 of a page is non-zero for all but the last block (the drive
+ * replaces bytes 0/1 with the link), for the last block byte 0 is 0 and
+ * byte 1 is the end position - the same format as the AR6 1581 saver.
+ * The drive closes the file itself afterwards, nothing is sent back.
+ * Returns true on abort.
+ */
+static bool ar7_save(void) {
+  buffer_t *buf;
+  int16_t b;
+  uint8_t i, first;
+  bool ok;
+
+  buf = find_buffer(1);
+  ok  = (buf != NULL);
+
+  /* number of blocks, not checked */
+  if (ar7_get_byte() < 0)
+    return true;
+
+  do {
+    if (ok)
+      mark_buffer_dirty(buf);
+
+    i = 0;
+    first = 0;
+    do {
+      b = ar7_get_byte();
+      if (b < 0)
+        return true;
+      if (i == 0)
+        first = b;
+      if (ok)
+        buf->data[i] = b;
+    } while (++i != 0);
+
+    if (ok) {
+      if (first == 0)
+        buf->position = buf->data[1];
+      else
+        buf->position = 0;
+
+      /* on a write error keep receiving until the last block */
+      if (buf->refill(buf))
+        ok = false;
+    }
+  } while (first != 0);
+
+  if (buf)
+    cleanup_and_free_buffer(buf);
+  else
+    set_error(ERROR_WRITE_FILE_OPEN);
+
+  return false;
+}
+
 bool load_ar7_1541(UNUSED_PARAMETER) {
   buffer_t *buf;
   uint8_t pages, p, i;
@@ -316,6 +376,11 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
   ar7_log('P', 0, 0, 0);
+
+  if (exec == AR7_EXEC_SAVE) {
+    ar7_save();
+    goto done;
+  }
 
   if (exec != AR7_EXEC_TRACK) {
     /* not supported yet: save the stage 3 code for analysis as     */
