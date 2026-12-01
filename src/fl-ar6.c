@@ -338,6 +338,12 @@ static bool ar7_save(void) {
 
     /* busy while the block is stored, as the real drive code does */
     set_clock(0);
+    if (first == 0) {
+      /* Last page: the C64 sends LISTEN + CLOSE right away and waits   */
+      /* only 1 ms for DATA low after ATN (a 1541 acks in hardware).    */
+      /* Hold DATA low until the ATN handler takes over.                */
+      set_data(0);
+    }
     ar7_log('p', 2, first, last);
 
     if (!ok)
@@ -527,14 +533,15 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   free_buffer(buf);
 
   /* The C64 may already have started the next bus command (the CLOSE  */
-  /* after a save) while the file was being written. The ATN interrupt */
-  /* has pulled DATA low then, as the 1541 hardware would do - keep it */
-  /* low, releasing it now makes the C64 send to a deaf drive and fail */
-  /* with a timeout (?FILE NOT OPEN).                                   */
-  if (IEC_ATN)
-    set_data(1);
-  else
+  /* after a save) while the file was being written. Releasing DATA    */
+  /* then makes the C64 send to a deaf drive and fail with a timeout   */
+  /* (ST $83, ?FILE NOT OPEN).                                          */
+  if (keep_busy || !IEC_ATN) {
+    /* after a save, CLK and DATA stay low until the ATN of the CLOSE */
     set_data(0);
+  } else {
+    set_data(1);
+  }
   set_clock(keep_busy ? 0 : 1);
   return true;
 }
