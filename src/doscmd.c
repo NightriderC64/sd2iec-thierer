@@ -1507,6 +1507,24 @@ static void handle_memread(void) {
       error_buffer[0] = 0x67;
       error_buffer[1] = 0xfe;
     }
+
+    /* Free block counters of the 1541 DOS ($02FA/$02FB lo, $02FC/$02FD */
+    /* hi for drive 0/1), checked by the AR before a turbo save.         */
+    if (address + bytes > 0x02fa && address <= 0x02fd &&
+        partition[current_part].fop == &d64ops) {
+      uint16_t blocks = disk_free(current_part);
+      uint8_t i;
+
+      for (i = 0; i < bytes; i++) {
+        uint16_t a = address + i;
+        if (a == 0x02fa)
+          error_buffer[i] = blocks & 0xff;
+        else if (a == 0x02fc)
+          error_buffer[i] = blocks >> 8;
+        else if (a == 0x02fb || a == 0x02fd)
+          error_buffer[i] = 0;
+      }
+    }
 #endif
 
     /* This might not work for all scenarios, but for now better be strict */
