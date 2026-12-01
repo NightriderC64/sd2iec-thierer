@@ -292,10 +292,13 @@ static bool ar7_save(void) {
       }
   }
   ok = (buf != NULL);
+  ar7_log('W', 2, ok, buf ? buf->secondary : 0xff);
 
   /* number of blocks, not checked */
-  if (ar7_get_byte() < 0)
+  b = ar7_get_byte();
+  if (b < 0)
     return true;
+  ar7_log('c', 1, b, 0);
 
   /* The real drive releases CLK right after the block count only if   */
   /* the disk is full (STY $1800, JMP $EB4B). Otherwise it copies code */
@@ -321,6 +324,8 @@ static bool ar7_save(void) {
         buf->data[i] = b;
     } while (++i != 0);
 
+    ar7_log('p', 2, first, last);
+
     if (!ok)
       continue;
 
@@ -345,6 +350,7 @@ static bool ar7_save(void) {
     cleanup_and_free_buffer(buf);
   else if (current_error == ERROR_OK)
     set_error(ERROR_WRITE_FILE_OPEN);
+  ar7_log('Z', 1, current_error, 0);
 
   return false;
 }
@@ -365,9 +371,17 @@ bool ar7_wedge_1541(UNUSED_PARAMETER) {
   if (len <= 6 || command_buffer[5] != 'S')
     return false;
 
+  /* the real drive code signals "busy" with CLK low and releases it */
+  /* when DOS is idle again                                          */
+  set_data(1);
+  set_clock(0);
+
   memmove(command_buffer, command_buffer + 5, len - 5);
   command_length = len - 5;
   parse_doscommand();
+
+  delay_ms(5);
+  set_clock(1);
   return true;
 }
 
@@ -394,7 +408,10 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   uint8_t *dump[3];
   buffer_t *dumpbuf[3] = { NULL, NULL, NULL };
   for (p = 0; p < 3; p++) {
-    dumpbuf[p] = alloc_system_buffer();
+    if (exec == AR7_EXEC_TRACK || exec == AR7_EXEC_SAVE)
+      dumpbuf[p] = NULL;
+    else
+      dumpbuf[p] = alloc_system_buffer();
     dump[p] = dumpbuf[p] ? dumpbuf[p]->data : buf->data;
   }
 
