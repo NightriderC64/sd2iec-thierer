@@ -204,6 +204,12 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
 #ifdef CONFIG_LOADER_NIPPON
   { 0x43c1, FL_NIPPON,           RXTX_NONE          }, // Nippon
 #endif
+#ifdef CONFIG_LOADER_AR7
+  { 0x9f5f, FL_AR7_1541,         RXTX_NONE          }, // AR 7.3 bootstrap
+  { 0x82be, FL_AR7_WEDGE,        RXTX_NONE          }, // AR 7.3 scratch
+  { 0xfb5b, FL_AR7_1581_LOAD,    RXTX_NONE          }, // AR 7.3 1581 loader
+  { 0x6fdc, FL_AR7_1581_SAVE,    RXTX_NONE          }, // AR 7.3 1581 saver
+#endif
 #ifdef CONFIG_LOADER_AR6
   { 0x4870, FL_AR6_1581_LOAD,    RXTX_NONE          },
   { 0x2925, FL_AR6_1581_SAVE,    RXTX_NONE          },
@@ -363,6 +369,12 @@ static const PROGMEM struct fastloader_handler_s fl_handler_table[] = {
 #ifdef CONFIG_LOADER_NIPPON
   { 0x0300, FL_NIPPON,           load_nippon,    0 },
 #endif
+#ifdef CONFIG_LOADER_AR7
+  { 0x0150, FL_AR7_1541,         load_ar7_1541,  0 },
+  { 0x0300, FL_AR7_WEDGE,        ar7_wedge_1541, 0 },
+  { 0x0500, FL_AR7_1581_LOAD,    ar7_1581_load,  0 },
+  { 0x0641, FL_AR7_1581_SAVE,    ar7_1581_save,  0 },
+#endif
 #ifdef CONFIG_LOADER_AR6
   { 0x0500, FL_AR6_1581_LOAD,    load_ar6_1581,  0 },
   { 0x05f4, FL_AR6_1581_SAVE,    save_ar6_1581,  0 },
@@ -498,6 +510,10 @@ static const PROGMEM magic_value_t drive_magics[] = {
   { 0xfea0, { 0xff, 0xff }, DRIVE_1581            },
   /* used by DreamLoad, ULoad Model 3 and Krill's loader */
   { 0xe5c6, { 0x34, 0xb1 }, DRIVE_1541            },
+#ifdef CONFIG_LOADER_AR7
+  /* Action Replay: $1801 != 1571 ($FFFE is handled in handle_memread) */
+  { 0x1801, { 0x00, 0x00 }, DRIVE_1541            },
+#endif
   /* Disable AR6 fastloader */
   { 0xfffe, { 0x00, 0x00 }, 0xff                  },
   /* used by Krill's loader */
@@ -604,7 +620,7 @@ static void dump_command(void) {
 
 /* Dump buffer state */
 static void dump_buffer_state(void) {
-  if (CONFIG_CAPTURE_BUFFER_SIZE - (loader_ptr - loader_buffer) > sizeof(buffer_t)*CONFIG_BUFFER_COUNT+2) {
+  if ((size_t)(CONFIG_CAPTURE_BUFFER_SIZE - (loader_ptr - loader_buffer)) > sizeof(buffer_t)*CONFIG_BUFFER_COUNT+2) {
     *loader_ptr++ = 'B';
     *loader_ptr++ = sizeof(buffer_t);
     *loader_ptr++ = CONFIG_BUFFER_COUNT;
@@ -1488,6 +1504,23 @@ static void handle_memread(void) {
         p++;
       }
     }
+
+#ifdef CONFIG_LOADER_AR7
+    /* Let the Action Replay enable its 1541 track loader, but only if */
+    /* a D64 image is mounted - it reads the directory track itself.   */
+    if (address == 0xfffe && drive_type == DRIVE_1541) {
+      if (partition[current_part].fop == &d64ops) {
+        error_buffer[0] = 0x67;
+        error_buffer[1] = 0xfe;
+      } else {
+        /* Anything else (FAT, D81, ...): pretend to be a 1581, then */
+        /* the AR opens the file via DOS and uses its 1581 loader.   */
+        error_buffer[0] = 0x03;
+        error_buffer[1] = 0xff;
+      }
+    }
+
+#endif
 
     /* This might not work for all scenarios, but for now better be strict */
     custom_magic.drives = 0;
@@ -2373,6 +2406,15 @@ void parse_doscommand(void) {
     /* Dump only if no loader was detected because it may ruin the timing */
     uart_trace(command_buffer,0,command_length);
   }
+#endif
+
+#ifdef CONFIG_LOADER_AR7_DEBUG
+  /* "#" + first two command bytes, M-x: R/W/E + address */
+  if (command_length > 4 && command_buffer[0] == 'M' && command_buffer[1] == '-')
+    ar7_log_add(command_buffer[2], 2, command_buffer[4], command_buffer[3]);
+  else
+    ar7_log_add('#', 2, command_buffer[0], command_length > 1 ? command_buffer[1] : 0);
+  ar7_log_flush();
 #endif
 
   /* Remove one CR at end of command */

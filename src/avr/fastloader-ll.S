@@ -581,7 +581,7 @@ tdbitloop2:
         ret
 #endif
 
-#if defined(CONFIG_LOADER_DREAMLOAD) || defined(CONFIG_LOADER_FC3) || defined(CONFIG_LOADER_ULOAD3) || defined(CONFIG_LOADER_ELOAD1) || defined(CONFIG_LOADER_GEOS) || defined(CONFIG_LOADER_HYDPRALOAD) || defined(CONFIG_LOADER_KRILL)
+#if defined(CONFIG_LOADER_DREAMLOAD) || defined(CONFIG_LOADER_FC3) || defined(CONFIG_LOADER_ULOAD3) || defined(CONFIG_LOADER_ELOAD1) || defined(CONFIG_LOADER_GEOS) || defined(CONFIG_LOADER_HYDPRALOAD) || defined(CONFIG_LOADER_KRILL) || defined(CONFIG_LOADER_AR7)
         ;;
         ;; Set bit 0 of r0 on CLOCK and bit 1 on DATA
         ;; A bit value of one means pull down
@@ -1744,6 +1744,224 @@ ar6_1581p_get_byte:
         sei
         com     r24
         clr     r25
+        ret
+#endif
+
+#ifdef CONFIG_LOADER_AR7
+        ;; ====================================================================
+        ;;  Action Replay 7 (1541 mode), timing taken from the drive code
+        ;;  (cycle-simulated). All times in us after the sync edge.
+        ;; ====================================================================
+
+        ;;
+        ;; int16_t ar7_get_byte(void)
+        ;; Receive a byte C64 -> drive: drive releases CLK, sync on DATA
+        ;; going high, bit pairs (CLK,DATA) = (7,5) (6,4) (3,1) (2,0),
+        ;; low = 1. Same sample points as ar6_1581p_get_byte (12/22/38/48),
+        ;; which were verified on real hardware for the code upload.
+        ;; Returns -1 if ATN goes low while waiting.
+        ;;
+        .global ar7_get_byte
+ar7_get_byte:
+        cli
+        clr     r24
+
+        ;; release clock
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+
+        ;; wait until data is low
+1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort16
+        sbic    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    1b
+
+        ;; wait until data is high
+1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort16
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    1b
+
+        delay_us 12, -4-RCALL_OFFSET
+        rcall   get_bits_from_clk_data ; r24 = .....7.5
+        lsl     r24
+        delay_us 10, -9-4-RET_OFFSET-RCALL_OFFSET
+        rcall   get_bits_from_clk_data ; r24 = ....7654
+        swap    r24
+        lsr     r24
+        delay_us 16, -10-4-RET_OFFSET-RCALL_OFFSET
+        rcall   get_bits_from_clk_data ; r24 = .76543.1
+        lsl     r24
+        delay_us 10, -9-4-RET_OFFSET-RCALL_OFFSET
+        rcall   get_bits_from_clk_data ; r24 = 76543210
+        delay_us 5, -8-1-RET_OFFSET
+
+        ;; clock low (busy)
+        sbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+
+        sei
+        com     r24
+        clr     r25
+        ret
+
+ar7_abort16:
+        sei
+        ldi     r24, 0xff
+        ldi     r25, 0xff
+        ret
+
+        ;; set clock low, data high (r19 scratch)
+        .macro  ar7_clk_low
+        in      r19, _SFR_IO_ADDR(IEC_OUTPUT)
+        andi    r19, ~(IEC_OBIT_DATA|IEC_OBIT_CLOCK|IEC_OBIT_ATN)
+        ori     r19, IEC_OBIT_CLOCK
+        out     _SFR_IO_ADDR(IEC_OUTPUT), r19
+        .endm
+
+        ;;
+        ;; uint8_t ar7_send_byte(uint8_t byte)
+        ;; Send a byte drive -> C64 with handshake: drive releases CLK+DATA,
+        ;; C64 releases DATA (sync), pairs (CLK,DATA) = (0,1) (2,3) (4,5)
+        ;; (6,7), high = 1. The C64 samples at 14/22/30/38, so the pairs
+        ;; are changed at 10/18/26/34 and CLK goes low at 45.
+        ;; Returns 0, or 1 if ATN went low while waiting.
+        ;;
+        ;; Wait (max. ~130us) until the C64 pulls DATA low, i.e. until it
+        ;; has finished its own transfer. Without this the drive can answer
+        ;; while the C64 is still sending (DATA high = bit value), which the
+        ;; real drive never does because it needs much longer to get there.
+        .macro  ar7_wait_data_low
+        ldi     r21, 150
+2:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort8
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    3f
+        dec     r21
+        brne    2b
+3:
+        .endm
+
+        .global ar7_send_byte
+ar7_send_byte:
+        cli
+        com     r24
+        mov     r0, r24
+
+        ar7_wait_data_low
+
+        ;; release clock and data
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_DATA
+
+        ;; wait until data is high
+1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort8
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    1b
+
+        delay_us 10, -10-2-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 11, -6-RET_OFFSET-4
+
+        ar7_clk_low
+
+        sei
+        clr     r24
+        ret
+
+ar7_abort8:
+        sei
+        ldi     r24, 1
+        ret
+
+        ;; send one byte of the sector stream: pairs at +0, +8, +20, +28 us
+        ;; relative to the first OUT; called with the byte in r0 (inverted)
+        .macro  ar7_stream_byte
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 12, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        .endm
+
+        ;;
+        ;; uint8_t ar7_send_sector(const uint8_t *data)
+        ;; Raw 256 byte stream without per-byte handshake, as sent by the
+        ;; drive at $04DB-$0586: wait for DATA high, CLK preamble
+        ;; (high 0, low 10, high 19, low 27), then 64 groups of 4 bytes.
+        ;; Each group starts with CLK going high (E); the pairs follow at
+        ;; E+12/20/32/40, +52/60/72/80, +92/100/112/120, +132/140/152/160,
+        ;; CLK low at E+170, next E at E+179.
+        ;; Returns 0, or 1 if ATN went low while waiting.
+        ;;
+        .global ar7_send_sector
+ar7_send_sector:
+        movw    r30, r24
+        ldi     r20, 64
+        cli
+
+        ar7_wait_data_low
+
+        ;; wait until data is high
+1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort8
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    1b
+
+        ;; preamble
+        delay_us 6, -2
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK  ; P+0  high
+        delay_us 10, -2
+        sbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK  ; P+10 low
+        delay_us 9, -2
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK  ; P+19 high
+        delay_us 8, -2
+        sbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK  ; P+27 low
+        delay_us 8, -2
+
+ar7_group:
+        ;; E: clock high (data is already high)
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK  ; 2
+
+        ld      r0, Z+                                    ; 2
+        com     r0                                        ; 1
+        delay_us 12, -3-10-RCALL_OFFSET
+        ar7_stream_byte
+
+        ld      r0, Z+
+        com     r0
+        delay_us 12, -6-3-10-RET_OFFSET-2*RCALL_OFFSET
+        ar7_stream_byte
+
+        ld      r0, Z+
+        com     r0
+        delay_us 12, -6-3-10-RET_OFFSET-2*RCALL_OFFSET
+        ar7_stream_byte
+
+        ld      r0, Z+
+        com     r0
+        delay_us 12, -6-3-10-RET_OFFSET-2*RCALL_OFFSET
+        ar7_stream_byte
+
+        ;; E+170: clock low, data high
+        delay_us 10, -6-4-RET_OFFSET
+        ar7_clk_low                                       ; 4
+
+        dec     r20                                       ; 1
+        breq    2f                                        ; 1
+        ;; E+179: next group
+        delay_us 9, -1-1-2-2
+        rjmp    ar7_group                                 ; 2
+
+2:      sei
+        clr     r24
         ret
 #endif
 

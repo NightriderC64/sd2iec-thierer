@@ -1,0 +1,6 @@
+# Additional config: Action Replay 7 (1541) test firmware.
+# Usage: make CONFIG=configs/config-<board>,configs/addconfig-ar7test
+# Enables the AR 7.3 1541 track loader (LOAD from D64 images only).
+CONFIG_LOADER_AR7=y
+NAME_OVERRIDE=ar7test
+#CONFIG_LOADER_AR7_DEBUG=y
