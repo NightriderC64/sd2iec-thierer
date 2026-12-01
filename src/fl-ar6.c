@@ -212,6 +212,8 @@ static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
 #endif
 #define AR7_EXEC_TRACK 0x0331
 #define AR7_EXEC_SAVE  0x044f
+#define AR7_EXEC_FORMAT 0x0438
+#define AR7_EXEC_WTRACK 0x0469
 
 static uint8_t ar7_checksum(const uint8_t *data) {
   uint8_t sum = 0, i = 0;
@@ -410,12 +412,116 @@ bool ar7_wedge_1541(UNUSED_PARAMETER) {
   return true;
 }
 
+/*
+ * @N fast format ($0438): the M-E line holds "...N:name,id" like a DOS
+ * command (the drive code parses it with the DOS routines), so run it
+ * as a normal N: command. Called with all transfer buffers freed.
+ */
+static void ar7_format(void) {
+  uint8_t i, len = command_length;
+
+  while (len > 9 && (command_buffer[len - 1] == 0xa0 ||
+                     command_buffer[len - 1] == 0x0d))
+    len--;
+
+  for (i = 8; i < len; i++)
+    if (command_buffer[i] == ':')
+      break;
+  if (i >= len) {
+    set_error(ERROR_SYNTAX_NONAME);
+    return;
+  }
+
+  /* "N" + ":name,id" */
+  command_buffer[0] = 'N';
+  memmove(command_buffer + 1, command_buffer + i, len - i);
+  command_length = len - i + 1;
+  ar7_log('F', 1, command_length, 0);
+  parse_doscommand();
+}
+
+/*
+ * WHOLE DISK COPY write side ($0469). The drive formats the tracks from
+ * <first> on and writes the sectors of the tracks the C64 sends data for:
+ *   first track, next data track (0: stop after the current track,
+ *   >= $80: no more data, format up to track 35), then for the data
+ *   track: (sector number, 256 bytes) for every sector of the track,
+ *   followed by the next data track byte again.
+ */
+static void ar7_write_tracks(buffer_t *buf) {
+  int16_t b;
+  uint8_t track, next, limit = 36, sectors, n, i;
+
+  b = ar7_get_byte();
+  if (b < 0)
+    return;
+  track = b;
+
+  b = ar7_get_byte();
+  if (b < 0)
+    return;
+  if (b == 0)
+    limit = 0;
+  else if (b & 0x80)
+    b = 36;
+  next = b;
+  ar7_log('w', 2, track, next);
+
+  while (track >= 1 && track <= 40) {
+    sectors = d64_sectors_per_track(current_part, track);
+
+    if (track == next) {
+      for (n = 0; n < sectors; n++) {
+        b = ar7_get_byte();
+        if (b < 0)
+          return;
+        uint8_t sector = b;
+
+        i = 0;
+        do {
+          b = ar7_get_byte();
+          if (b < 0)
+            return;
+          buf->data[i] = b;
+        } while (++i != 0);
+
+        write_sector(buf, current_part, track, sector);
+        set_error(ERROR_OK);
+      }
+      ar7_log('t', 1, track, 0);
+
+      b = ar7_get_byte();
+      if (b < 0)
+        return;
+      if (b == 0) {
+        limit = 0;
+      } else if (b & 0x80) {
+        limit = 36;
+        b = 36;
+      }
+      next = b;
+    } else {
+      /* tracks without data are formatted: empty sectors */
+      memset(buf->data, 0, 256);
+      buf->data[1] = 0xff;
+      for (n = 0; n < sectors; n++)
+        write_sector(buf, current_part, track, n);
+      set_error(ERROR_OK);
+    }
+
+    track++;
+    if (track >= limit)
+      break;
+  }
+}
+
 bool load_ar7_1541(UNUSED_PARAMETER) {
   buffer_t *buf;
   uint8_t pages, p, i;
   int16_t cmd, track, sector;
   uint16_t exec;
   bool keep_busy = false;
+  bool format = false;
 
   if (command_length < 9)
     return false;
@@ -434,7 +540,8 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   uint8_t *dump[3];
   buffer_t *dumpbuf[3] = { NULL, NULL, NULL };
   for (p = 0; p < 3; p++) {
-    if (exec == AR7_EXEC_TRACK || exec == AR7_EXEC_SAVE)
+    if (exec == AR7_EXEC_TRACK || exec == AR7_EXEC_SAVE ||
+        exec == AR7_EXEC_FORMAT || exec == AR7_EXEC_WTRACK)
       dumpbuf[p] = NULL;
     else
       dumpbuf[p] = alloc_system_buffer();
@@ -462,6 +569,16 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
   ar7_log('P', 0, 0, 0);
+
+  if (exec == AR7_EXEC_FORMAT) {
+    format = true;
+    goto done;
+  }
+
+  if (exec == AR7_EXEC_WTRACK) {
+    ar7_write_tracks(buf);
+    goto done;
+  }
 
   if (exec == AR7_EXEC_SAVE) {
     if (!ar7_save(true)) {
@@ -533,6 +650,9 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
       free_buffer(dumpbuf[p]);
   ar7_log('X', 0, 0, 0);
   free_buffer(buf);
+
+  if (format)
+    ar7_format();
 
   /* The C64 may already have started the next bus command (the CLOSE  */
   /* after a save) while the file was being written. Releasing DATA    */
