@@ -214,6 +214,7 @@ static const PROGMEM struct fastloader_crc_s fl_crc_table[] = {
   { 0x3c49, FL_AR7_WEDGE,        RXTX_NONE          }, // AR 6.0 PAL scratch
   { 0xa34e, FL_AR7_1581_LOAD,    RXTX_NONE          }, // AR 6.0 PAL 1581 loader
   { 0x7082, FL_AR7_1581_SAVE,    RXTX_NONE          }, // AR 6.0 PAL 1581 saver
+  { 0x4674, FL_AR7_1581_SAVE,    RXTX_NONE          }, // "AR 7.5" hack 1581 saver
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x4870, FL_AR6_1581_LOAD,    RXTX_NONE          },

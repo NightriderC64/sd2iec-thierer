@@ -133,6 +133,8 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
  * Also used for AR 6.0 PAL: its drive code and bus protocol are the same,
  * only the M-W blocks are 35 instead of 34 bytes (other CRCs, see the
  * tables in doscmd.c) and the 1581 saver starts at $05F4 instead of $0641.
+ * The same holds for the V6 based "AR 7.0"/"AR 7.5" hacks and Retro
+ * Replay 3.8p/q (no @S and WARP code there, but the same CRCs).
  *
  * The AR uploads a 68 byte bootstrap to $0150 via M-W and starts it with
  * an extended M-E line: "M-E" $50 $01 pages execlo exechi sep name...
