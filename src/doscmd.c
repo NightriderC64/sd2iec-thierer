@@ -1508,12 +1508,13 @@ static void handle_memread(void) {
 #ifdef CONFIG_LOADER_AR7
     /* Let the Action Replay enable its 1541 track loader, but only if */
     /* a D64 image is mounted - it reads the directory track itself.   */
-    if (address == 0xfffe && drive_type == DRIVE_1541) {
-      if (partition[current_part].fop == &d64ops) {
+    if (address == 0xfffe) {
+      if (drive_type == DRIVE_1541 &&
+          partition[current_part].fop == &d64ops) {
         error_buffer[0] = 0x67;
         error_buffer[1] = 0xfe;
       } else {
-        /* Anything else (FAT, D81, ...): pretend to be a 1581, then */
+        /* Anything else (FAT, D71, D81): pretend to be a 1581, then */
         /* the AR opens the file via DOS and uses its 1581 loader.   */
         error_buffer[0] = 0x03;
         error_buffer[1] = 0xff;
