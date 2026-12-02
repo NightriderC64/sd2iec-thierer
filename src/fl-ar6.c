@@ -130,6 +130,12 @@ bool save_ar6_1581(UNUSED_PARAMETER) {
 /*
  * Action Replay 7 (1541 mode) track loader
  *
+ * Also used for AR 6.0 PAL: its drive code and bus protocol are the same,
+ * only the M-W blocks are 35 instead of 34 bytes (other CRCs, see the
+ * tables in doscmd.c) and the 1581 saver starts at $05F4 instead of $0641.
+ * The same holds for the V6 based "AR 7.0"/"AR 7.5" hacks and Retro
+ * Replay 3.8p/q (no @S and WARP code there, but the same CRCs).
+ *
  * The AR uploads a 68 byte bootstrap to $0150 via M-W and starts it with
  * an extended M-E line: "M-E" $50 $01 pages execlo exechi sep name...
  * The bootstrap receives one page to $0300, stage 2 there receives
@@ -215,6 +221,16 @@ static void ar7_log(char tag, uint8_t n, uint8_t a, uint8_t b) {
 #define AR7_EXEC_FORMAT 0x0438
 #define AR7_EXEC_WTRACK 0x0469
 
+/*
+ * Reset the error channel after a sector access. set_error(ERROR_OK)
+ * recalculates the LEDs from the open buffers, and the AR code only
+ * uses system buffers, so it would switch the busy LED off.
+ */
+static void ar7_clear_error(void) {
+  set_error(ERROR_OK);
+  set_busy_led(1);
+}
+
 static uint8_t ar7_checksum(const uint8_t *data) {
   uint8_t sum = 0, i = 0;
 
@@ -242,7 +258,7 @@ static bool ar7_send_track(buffer_t *buf, uint8_t track) {
     read_sector(buf, current_part, track, s);
     if (current_error != ERROR_OK) {
       /* skip it, the C64 will ask for it again using $80 */
-      set_error(ERROR_OK);
+      ar7_clear_error();
       continue;
     }
 
@@ -486,7 +502,7 @@ static void ar7_write_tracks(buffer_t *buf) {
         } while (++i != 0);
 
         write_sector(buf, current_part, track, sector);
-        set_error(ERROR_OK);
+        ar7_clear_error();
       }
       ar7_log('t', 1, track, 0);
 
@@ -506,7 +522,7 @@ static void ar7_write_tracks(buffer_t *buf) {
       buf->data[1] = 0xff;
       for (n = 0; n < sectors; n++)
         write_sector(buf, current_part, track, n);
-      set_error(ERROR_OK);
+      ar7_clear_error();
     }
 
     track++;
