@@ -1,0 +1,6 @@
+# Additional config: Action Replay fastloader/-saver release firmware.
+# Usage: make CONFIG=configs/config-<board>,configs/addconfig-ar
+# Enables AR 7.3 / AR 6.0 PAL (and AR 7.0/7.5 hacks, RR 3.8) fastload and
+# fastsave in 1541 mode (D64) and 1581 mode (FAT, D71, D81).
+CONFIG_LOADER_AR7=y
+NAME_OVERRIDE=ar
