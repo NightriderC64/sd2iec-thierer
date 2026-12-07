@@ -144,6 +144,8 @@ bool load_ar7_1541(uint8_t);
 bool ar7_wedge_1541(uint8_t);
 bool ar7_1581_load(uint8_t);
 bool ar7_1581_save(uint8_t);
+bool ar7_1581_read_tracks(uint8_t);
+bool ar7_1581_write_tracks(uint8_t);
 #ifdef CONFIG_LOADER_AR7_DEBUG
 void ar7_log_add(char tag, uint8_t n, uint8_t a, uint8_t b);
 void ar7_log_flush(void);

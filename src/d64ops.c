@@ -1906,6 +1906,27 @@ void d64_invalidate(void) {
 }
 
 /**
+ * d64_bam_invalidate - forget cached BAM sectors of a partition
+ * @part: partition number
+ *
+ * Used after the BAM sectors were overwritten directly (whole disk copy
+ * of the Action Replay), the cached copies would be stale and could be
+ * written back over the new ones. Pending changes are discarded, call
+ * d64_commit first if they should be kept.
+ */
+void d64_bam_invalidate(uint8_t part) {
+  if (bam_buffer && bam_buffer->pvt.bam.part == part) {
+    bam_buffer->mustflush    = 0;
+    bam_buffer->pvt.bam.part = 255;
+  }
+
+  if (bam_buffer2 && bam_buffer2->pvt.bam.part == part) {
+    bam_buffer2->mustflush    = 0;
+    bam_buffer2->pvt.bam.part = 255;
+  }
+}
+
+/**
  * d64_unmount - unmount disk image
  * @part: partition number
  *

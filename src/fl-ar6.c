@@ -592,7 +592,10 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
   if (exec == AR7_EXEC_WTRACK) {
+    /* the BAM is overwritten too: flush the BAM cache before, drop it after */
+    d64_commit();
     ar7_write_tracks(buf);
+    d64_bam_invalidate(current_part);
     goto done;
   }
 
@@ -755,6 +758,146 @@ bool ar7_1581_save(UNUSED_PARAMETER) {
   } else {
     ar7_hold_bus();
   }
+  return true;
+}
+
+/*
+ * WHOLE DISK COPY in 1581 mode. The original AR 7.3 has the drive code
+ * for it but never uses it; Marcin's ROM (COPY1581 in the repository
+ * NightriderC64/ActionReplay-SD2IEC) does. It uploads the 1581 loader
+ * ($0500, track reader at $0546) or saver ($05C6, track writer at $061E)
+ * as usual, but first sends a small fix to $075E and starts the code
+ * there (see doscmd.c). Both use logical 256 byte sectors, 40 per track:
+ *
+ * read:  track number from the C64 (0 = end of the pass), then for each
+ *        sector 0..39: status ($00 OK, $FF read error) and 256 bytes,
+ *        drive -> C64 with the 1581 load protocol
+ * write: track number (bit 7 set = end of the pass), then 40 x 256 bytes
+ *        in sector order with the 1581 save protocol, nothing sent back
+ *
+ * After the end byte the drive returns to DOS with CLK still low.
+ */
+#define AR7_1581_SECTORS 40
+
+/* start of a pass: CLK low (busy) for a while, as the drive code at $0613 */
+static void ar7_1581_pass_start(void) {
+  set_busy_led(1);
+  set_data(1);
+  set_clock(0);
+  delay_ms(1);
+}
+
+/* end of a pass: back to DOS with CLK low, released by the next ATN */
+static void ar7_1581_pass_end(void) {
+  set_data(1);
+  set_clock(0);
+}
+
+bool ar7_1581_read_tracks(UNUSED_PARAMETER) {
+  buffer_t *buf;
+  int16_t b;
+  uint8_t track, s, status, i;
+
+  buf = alloc_system_buffer();
+  if (!buf)
+    return true;
+
+  ar7_1581_pass_start();
+  ar7_log('R', 0, 0, 0);
+
+  while (1) {
+    b = ar7_get_byte();
+    if (b <= 0)
+      break;                    /* end of pass or ATN */
+    track = b;
+    ar7_log('T', 1, track, 0);
+
+    for (s = 0; s < AR7_1581_SECTORS; s++) {
+      read_sector(buf, current_part, track, s);
+      status = 0;
+      if (current_error != ERROR_OK) {
+        /* the C64 counts it as an error and reads the track again */
+        ar7_log('e', 2, s, current_error);
+        memset(buf->data, 0, 256);
+        status = 0xff;
+        ar7_clear_error();
+      }
+
+      if (ar7_1581_send_byte(status))
+        goto abort;
+      i = 0;
+      do {
+        if (ar7_1581_send_byte(buf->data[i]))
+          goto abort;
+      } while (++i != 0);
+    }
+  }
+
+ abort:
+  ar7_log('X', 1, b, 0);
+  free_buffer(buf);
+  ar7_1581_pass_end();
+  return true;
+}
+
+bool ar7_1581_write_tracks(UNUSED_PARAMETER) {
+  buffer_t *buf;
+  int16_t b;
+  uint8_t track, s, i, error = ERROR_OK;
+  bool image = (partition[current_part].fop == &d64ops);
+
+  buf = alloc_system_buffer();
+  if (!buf)
+    return true;
+
+  /* the BAM sectors are overwritten: write out pending BAM changes now */
+  if (image)
+    d64_commit();
+
+  ar7_1581_pass_start();
+  ar7_log('V', 0, 0, 0);
+
+  while (1) {
+    b = ar7_get_byte();
+    if (b < 0 || (b & 0x80))
+      break;                    /* ATN or end of pass */
+    track = b;
+    ar7_log('T', 1, track, 0);
+
+    for (s = 0; s < AR7_1581_SECTORS; s++) {
+      i = 0;
+      do {
+        b = ar7_get_byte();
+        if (b < 0)
+          goto abort;
+        buf->data[i] = b;
+      } while (++i != 0);
+
+      /* CLK is low (busy) until the next page is requested */
+      write_sector(buf, current_part, track, s);
+      if (current_error != ERROR_OK) {
+        ar7_log('e', 2, s, current_error);
+        if (error == ERROR_OK)
+          error = current_error;
+        ar7_clear_error();
+      }
+    }
+  }
+
+ abort:
+  ar7_log('X', 1, b, error);
+  free_buffer(buf);
+
+  /* the BAM cache may hold the old BAM sectors now */
+  if (image)
+    d64_bam_invalidate(current_part);
+
+  /* the real drive does not report write errors, keep the first one */
+  /* in the error channel for the user                               */
+  if (error != ERROR_OK)
+    set_error(error);
+
+  ar7_1581_pass_end();
   return true;
 }
 #endif
