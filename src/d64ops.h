@@ -67,6 +67,7 @@ uint8_t d64_commit(void);
 
 void d64_raw_directory(path_t *path, buffer_t *buf);
 void d64_invalidate(void);
+void d64_bam_invalidate(uint8_t part);
 
 /* add extended tracks to a D41 image */
 uint8_t d64_extend_image(uint8_t part, uint8_t tracks);

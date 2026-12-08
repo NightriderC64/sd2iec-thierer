@@ -381,6 +381,8 @@ static const PROGMEM struct fastloader_handler_s fl_handler_table[] = {
   { 0x0500, FL_AR7_1581_LOAD,    ar7_1581_load,  0 },
   { 0x0641, FL_AR7_1581_SAVE,    ar7_1581_save,  0 }, // AR 7.3
   { 0x05f4, FL_AR7_1581_SAVE,    ar7_1581_save,  0 }, // AR 6.0 PAL
+  { 0x0546, FL_AR7_1581_LOAD,    ar7_1581_read_tracks,  0 }, // AR 7.3 disk copy
+  { 0x061e, FL_AR7_1581_SAVE,    ar7_1581_write_tracks, 0 }, // AR 7.3 disk copy
 #endif
 #ifdef CONFIG_LOADER_AR6
   { 0x0500, FL_AR6_1581_LOAD,    load_ar6_1581,  0 },
@@ -557,6 +559,11 @@ date_t date_match_start;
 date_t date_match_end;
 
 uint16_t datacrc = 0xffff;
+#ifdef CONFIG_LOADER_AR7
+/* CRC of the M-W data since the last M-W to the start of the AR 1581 */
+/* code ($0500/$05C6), see handle_memwrite                            */
+static uint16_t ar7_crc = 0xffff;
+#endif
 static fastloaderid_t previous_loader;
 
 /* partial fastloader data capture */
@@ -727,6 +734,9 @@ static void run_loader(uint16_t address) {
 #endif
 
   datacrc = 0xffff;
+#ifdef CONFIG_LOADER_AR7
+  ar7_crc = 0xffff;
+#endif
   previous_loader = detected_loader;
   detected_loader = FL_NONE;
 }
@@ -1413,6 +1423,19 @@ static void handle_memexec(void) {
     return;
 
   address = command_buffer[3] + (command_buffer[4]<<8);
+
+#ifdef CONFIG_LOADER_AR7
+  /* WHOLE DISK COPY of the AR 7.3 COPY1581 ROM: it starts a fix at   */
+  /* $075E+ that patches the 1581 code and jumps to the track reader */
+  /* ($0546, loader code) or the track writer ($061E, saver code).   */
+  if (address >= 0x0700 && address < 0x0800) {
+    if (detected_loader == FL_AR7_1581_LOAD)
+      address = 0x0546;
+    else if (detected_loader == FL_AR7_1581_SAVE)
+      address = 0x061e;
+  }
+#endif
+
   run_loader(address);
 }
 
@@ -1586,8 +1609,16 @@ static void handle_memwrite(void) {
 
   previous_loader = FL_NONE;
 
+#ifdef CONFIG_LOADER_AR7
+  if (address == 0x0500 || address == 0x05c6)
+    ar7_crc = 0xffff;
+#endif
+
   for (i=0;i<command_buffer[5];i++) {
     datacrc = crc16_update(datacrc, command_buffer[i+6]);
+#ifdef CONFIG_LOADER_AR7
+    ar7_crc = crc16_update(ar7_crc, command_buffer[i+6]);
+#endif
 
 #ifdef CONFIG_LOADER_GIJOE
     /* Identical code, but lots of different upload variations */
@@ -1606,6 +1637,21 @@ static void handle_memwrite(void) {
 
     crcptr++;
   }
+
+#ifdef CONFIG_LOADER_AR7
+  /* The AR 7.3 COPY1581 ROM sends a fix to $075E before the 1581 code, */
+  /* so look for the AR 1581 CRCs counted from the start of the code.   */
+  if (loader == FL_NONE) {
+    crcptr = fl_crc_table;
+    while ( (loader = pgm_read_byte(&crcptr->loadertype)) != FL_NONE ) {
+      if (ar7_crc == pgm_read_word(&crcptr->crc) &&
+          (loader == FL_AR7_1581_LOAD || loader == FL_AR7_1581_SAVE))
+        break;
+
+      crcptr++;
+    }
+  }
+#endif
 
   /* Set RX/TX function pointers */
   if (loader != FL_NONE) {

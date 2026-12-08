@@ -1879,6 +1879,46 @@ ar7_abort8:
         ldi     r24, 1
         ret
 
+        ;;
+        ;; uint8_t ar7_1581_send_byte(uint8_t byte)
+        ;; ar6_1581_send_byte (AR 1581 mode, drive $0572) with an ATN abort
+        ;; while waiting for the C64, used by the 1581 track reader.
+        ;; Returns 0, or 1 if ATN went low while waiting.
+        ;;
+        .global ar7_1581_send_byte
+ar7_1581_send_byte:
+        cli
+        com     r24
+        mov     r0, r24
+
+        ;; clock high
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+
+        ;; wait until data is high
+1:      sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_ATN
+        rjmp    ar7_abort8
+        sbis    _SFR_IO_ADDR(IEC_INPUT), IEC_PIN_DATA
+        rjmp    1b
+
+        ;; same timing as ar6_1581_send_byte from the DATA edge on
+        delay_us 5, -10-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_us 8, -16-RET_OFFSET-RCALL_OFFSET
+        rcall   send_bits_to_clk_data
+        delay_05us 17, -6-2-RET_OFFSET
+
+        ;; set clock low, data high
+        cbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_DATA
+        sbi     _SFR_IO_ADDR(IEC_OUTPUT), IEC_OPIN_CLOCK
+
+        sei
+        clr     r24
+        ret
+
         ;; send one byte of the sector stream: pairs at +0, +8, +20, +28 us
         ;; relative to the first OUT; called with the byte in r0 (inverted)
         .macro  ar7_stream_byte
