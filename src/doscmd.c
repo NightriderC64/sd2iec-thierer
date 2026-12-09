@@ -563,6 +563,8 @@ uint16_t datacrc = 0xffff;
 /* CRC of the M-W data since the last M-W to the start of the AR 1581 */
 /* code ($0500/$05C6), see handle_memwrite                            */
 static uint16_t ar7_crc = 0xffff;
+uint8_t ar7_1571_mode = 1;
+uint8_t ar7_d71_patch;
 #endif
 static fastloaderid_t previous_loader;
 
@@ -1428,6 +1430,10 @@ static void handle_memexec(void) {
   /* WHOLE DISK COPY of the AR 7.3 COPY1581 ROM: it starts a fix at   */
   /* $075E+ that patches the 1581 code and jumps to the track reader */
   /* ($0546, loader code) or the track writer ($061E, saver code).   */
+  /* AR 7.3 COPY71 ROM: M-E at the 1571 write patch ($06A8+), which    */
+  /* patches the write code and starts the bootstrap at $0150.          */
+  if (address >= 0x06a8 && address < 0x0700 && detected_loader == FL_AR7_1541)
+    address = 0x0150;
   if (address >= 0x0700 && address < 0x0800) {
     if (detected_loader == FL_AR7_1581_LOAD)
       address = 0x0546;
@@ -1539,16 +1545,25 @@ static void handle_memread(void) {
     /* Let the Action Replay enable its 1541 track loader, but only if */
     /* a D64 image is mounted - it reads the directory track itself.   */
     if (address == 0xfffe) {
-      if (drive_type == DRIVE_1541 &&
+      if ((drive_type == DRIVE_1541 || drive_type == DRIVE_1571) &&
           partition[current_part].fop == &d64ops) {
         error_buffer[0] = 0x67;
         error_buffer[1] = 0xfe;
       } else {
-        /* Anything else (FAT, D71, D81): pretend to be a 1581, then */
-        /* the AR opens the file via DOS and uses its 1581 loader.   */
+        /* Anything else (FAT, D81): pretend to be a 1581, then the */
+        /* AR opens the file via DOS and uses its 1581 loader.      */
         error_buffer[0] = 0x03;
         error_buffer[1] = 0xff;
       }
+    }
+
+    /* D71: a 1571 as a real one answers ($1801 bits 3/4 high), in 1571  */
+    /* mode with bit 5 (2 MHz) set. The AR takes ($1801 & $78) == $38 as */
+    /* a 1571 in 1571 mode: its 1571 path, 70 tracks in WHOLE DISK COPY. */
+    if (address == 0x1801 && drive_type == DRIVE_1571 &&
+        partition[current_part].fop == &d64ops) {
+      error_buffer[0] = ar7_1571_mode ? 0xb9 : 0x98;
+      error_buffer[1] = 0x00;
     }
 
 #endif
@@ -1599,6 +1614,18 @@ static void handle_memwrite(void) {
     display_address(device_address);
     return;
   }
+
+#ifdef CONFIG_LOADER_AR7
+  /* AR in 1571 mode: M-W $1801 = 1 MHz before the bootstrap (ignored), */
+  /* and the 1571 write patch of WHOLE DISK COPY (AR 7.3 COPY71 ROM) to */
+  /* $06A8+ before the bootstrap upload: not part of the bootstrap CRC.  */
+  if (address == 0x1801)
+    return;
+  if (address >= 0x06a8 && address < 0x0700 && datacrc == 0xffff) {
+    ar7_d71_patch = 1;
+    return;
+  }
+#endif
 
   if (address == 0x1c06 || address == 0x1c07 || address == 0x1802) {
     /* Ignored addresses:                                          */
@@ -2248,6 +2275,15 @@ static void parse_user(void) {
       device_address = command_buffer[3];
       display_address(device_address);
       break;
+#ifdef CONFIG_LOADER_AR7
+    } else if ((command_buffer[2] & 0x1f) == 0x1e &&
+               command_buffer[3] == 'M' &&
+               (command_buffer[4] == '0' || command_buffer[4] == '1')) {
+      /* U0>M0 / U0>M1: 1541 / 1571 mode, only for what the AR sees */
+      /* in M-R $1801 with a D71 (@D of the AR 7.3 COPY71 ROM)      */
+      ar7_1571_mode = command_buffer[4] - '0';
+      break;
+#endif
 #ifdef CONFIG_FAST_SERIAL
     } else if ((command_buffer[2] & 0x1f) == 0x1f) {
       datacrc = 0xffff; // reset datacrc to be consistent with standard load

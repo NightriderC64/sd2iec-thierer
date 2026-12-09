@@ -146,6 +146,12 @@ bool ar7_1581_load(uint8_t);
 bool ar7_1581_save(uint8_t);
 bool ar7_1581_read_tracks(uint8_t);
 bool ar7_1581_write_tracks(uint8_t);
+#ifdef CONFIG_LOADER_AR7
+/* D71 images: 1571 mode (U0>M1, default) or 1541 mode (U0>M0), as the */
+/* AR sees it in M-R $1801; and "the AR 1571 write patch was uploaded"  */
+extern uint8_t ar7_1571_mode;
+extern uint8_t ar7_d71_patch;
+#endif
 #ifdef CONFIG_LOADER_AR7_DEBUG
 void ar7_log_add(char tag, uint8_t n, uint8_t a, uint8_t b);
 void ar7_log_flush(void);
