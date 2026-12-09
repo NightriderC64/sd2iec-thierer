@@ -241,11 +241,18 @@ static uint8_t ar7_checksum(const uint8_t *data) {
   return sum;
 }
 
+/* last track of the image: 70 for a D71, else 42 (40-track D64 too) */
+static uint8_t ar7_max_track(void) {
+  if ((partition[current_part].imagetype & D64_TYPE_MASK) == D64_TYPE_D71)
+    return 70;
+  return 42;
+}
+
 /* send a whole track, returns true on abort */
 static bool ar7_send_track(buffer_t *buf, uint8_t track) {
   uint8_t sectors, s;
 
-  if (track < 1 || track > 42)
+  if (track < 1 || track > ar7_max_track())
     sectors = 0;
   else
     sectors = d64_sectors_per_track(current_part, track);
@@ -460,13 +467,18 @@ static void ar7_format(void) {
  * WHOLE DISK COPY write side ($0469). The drive formats the tracks from
  * <first> on and writes the sectors of the tracks the C64 sends data for:
  *   first track, next data track (0: stop after the current track,
- *   >= $80: no more data, format up to track 35), then for the data
+ *   >= $80: no more data, format up to track 35, or 70 with the 1571
+ *   write patch of the AR 7.3 COPY71 ROM), then for the data
  *   track: (sector number, 256 bytes) for every sector of the track,
  *   followed by the next data track byte again.
  */
 static void ar7_write_tracks(buffer_t *buf) {
   int16_t b;
-  uint8_t track, next, limit = 36, sectors, n, i;
+  uint8_t track, next, sectors, n, i;
+  /* with the 1571 write patch (AR 7.3 COPY71, D71 in 1571 mode) the */
+  /* drive formats up to track 70 instead of 35                       */
+  uint8_t end = ar7_d71_patch && ar7_max_track() == 70 ? 71 : 36;
+  uint8_t limit = end;
 
   b = ar7_get_byte();
   if (b < 0)
@@ -479,11 +491,11 @@ static void ar7_write_tracks(buffer_t *buf) {
   if (b == 0)
     limit = 0;
   else if (b & 0x80)
-    b = 36;
+    b = end;
   next = b;
   ar7_log('w', 2, track, next);
 
-  while (track >= 1 && track <= 40) {
+  while (track >= 1 && track <= (end == 71 ? 70 : 40)) {
     sectors = d64_sectors_per_track(current_part, track);
 
     if (track == next) {
@@ -512,8 +524,8 @@ static void ar7_write_tracks(buffer_t *buf) {
       if (b == 0) {
         limit = 0;
       } else if (b & 0x80) {
-        limit = 36;
-        b = 36;
+        limit = end;
+        b = end;
       }
       next = b;
     } else {
@@ -664,6 +676,7 @@ bool load_ar7_1541(UNUSED_PARAMETER) {
   }
 
  done:
+  ar7_d71_patch = 0;    /* set by the M-W of the 1571 write patch, see doscmd.c */
   for (p = 0; p < 3; p++)
     if (dumpbuf[p])
       free_buffer(dumpbuf[p]);
